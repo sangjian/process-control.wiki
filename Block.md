@@ -97,7 +97,7 @@ public void testContextBlockIsolate() throws Exception {
 
 ```java
 
-public class TestWhileNode1 extends AbstractExecutableNode {
+public class TestWhileContinueNode1 extends AbstractExecutableNode {
     @Override
     public ProcessStatus doExecute(Context context) throws Exception {
         Block block = context.getBlock();
@@ -117,35 +117,77 @@ public class TestWhileNode1 extends AbstractExecutableNode {
 @Test
 public void testWhileContinue() throws Exception {
     ProcessDefinition<String> definition = new DefaultProcessDefinition<>();
-    // While循环规则
     TestWhileRule rule = new TestWhileRule();
-    // 设置规则并注册了3个节点，其中TestWhileNode2和TestWhileNode3的代码与上面TestWhileNode1的代码一样
     definition.addWhile(Nodes.newWhile(rule)
-        .then(new TestWhileNode1(), new TestWhileNode2(),
-            new TestWhileNode3()));
+        .then(new TestWhileContinueNode1(), new TestWhileContinueNode2(),
+            new TestWhileContinueNode3()));
     ProcessInstance<String> instance = new DefaultProcessInstance<>(definition);
     Context context = Contexts.newContext();
 
     instance.execute(context);
 }
-
 ```
 
 ```java
-20:25:48.683 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode1 - k = 1
-20:25:49.691 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode2 - k = 2
-20:25:50.695 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode3 - k = 3
-20:25:51.700 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode1 - k = 4
-20:25:52.705 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode2 - k = 5
-20:25:53.708 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode1 - k = 2
-20:25:54.713 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode2 - k = 3
-20:25:55.716 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode3 - k = 4
-20:25:56.721 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode1 - k = 5
-20:25:57.723 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode1 - k = 2
-20:25:58.729 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode2 - k = 3
-20:25:59.734 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode3 - k = 4
-20:26:00.738 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileNode1 - k = 5
+10:13:12.827 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 1
+10:13:13.832 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 2
+10:13:14.836 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode3 - k = 3
+10:13:15.840 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 4
+10:13:16.844 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 5
+10:13:17.848 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 2
+10:13:18.853 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 3
+10:13:19.857 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode3 - k = 4
+10:13:20.860 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 5
+10:13:21.865 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 2
+10:13:22.868 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 3
+10:13:23.870 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode3 - k = 4
+10:13:24.874 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 5
+10:13:25.879 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 2
 ...
 ```
 
-从结果可以看出，在第二次执行到TestWhileNode2节点时，这时k=5，进行continue操作，下个执行节点变成了TestWhileNode1节点，然后继续执行。
+从结果可以看出，在第二次执行到TestWhileContinueNode2节点时，这时k=5，进行continue操作，下个执行节点变成了TestWhileContinueNode1节点，然后继续执行。
+
+下面是一个Break中断的例子，这里每个节点的功能都一样，判断当前Block的变量k是否等于5，如果等于5，则break：
+
+```java
+public class TestWhileBreakNode1 extends AbstractExecutableNode {
+    @Override
+    public ProcessStatus doExecute(Context context) throws Exception {
+        Block block = context.getBlock();
+        Key<Integer> key = Contexts.newKey("k", int.class);
+        int k = block.get(key, 0);
+        block.put(key, ++k);
+        logger.info("k = " + k);
+        if (k == 5 && block.allowBreak()) {
+            block.put(key, 1);
+            block.doBreak();
+        }
+        Thread.sleep(1000);
+        return ProcessStatus.PROCEED;
+    }
+}
+
+@Test
+public void testWhileBreak() throws Exception {
+    ProcessDefinition<String> definition = new DefaultProcessDefinition<>();
+    TestWhileRule rule = new TestWhileRule();
+    definition.addWhile(Nodes.newWhile(rule)
+        .then(new TestWhileBreakNode1(), new TestWhileBreakNode2(),
+            new TestWhileBreakNode3()));
+    ProcessInstance<String> instance = new DefaultProcessInstance<>(definition);
+    Context context = Contexts.newContext();
+
+    instance.execute(context);
+}
+```
+
+```
+11:21:05.258 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode1 - k = 1
+11:21:06.265 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode2 - k = 2
+11:21:07.268 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode3 - k = 3
+11:21:08.273 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode1 - k = 4
+11:21:09.277 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode2 - k = 5
+```
+
+从结果可以看出，在第二次执行到TestWhileBreakNode2节点时，这时k=5，进行break操作，跳出循环。
