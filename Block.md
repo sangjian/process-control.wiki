@@ -191,3 +191,5 @@ public void testWhileBreak() throws Exception {
 ```
 
 从结果可以看出，在第二次执行到TestWhileBreakNode2节点时，这时k=5，进行break操作，跳出循环。
+
+注意：不要在异步节点中使用流程中断。
