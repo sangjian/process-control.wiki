@@ -13,7 +13,7 @@
   * [条件节点](https://github.com/sangjian/process-control/wiki/条件节点)
   * [传递节点](https://github.com/sangjian/process-control/wiki/传递节点)
   * [分支节点](https://github.com/sangjian/process-control/wiki/分支节点)
-  * [可合并节点](https://github.com/sangjian/process-control/wiki/可聚合节点)
+  * [可合并节点](https://github.com/sangjian/process-control/wiki/可合并节点)
   * [聚合节点](https://github.com/sangjian/process-control/wiki/聚合节点)
   * [分组节点](https://github.com/sangjian/process-control/wiki/分组节点)
   * [Try-Catch-Finally节点](https://github.com/sangjian/process-control/wiki/Try-Catch-Finally节点)
