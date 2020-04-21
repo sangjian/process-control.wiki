@@ -24,7 +24,7 @@ public void testTryCatchFinally() throws Exception {
         // 注册finally分支
         .doFinally(new FinallyNode1(), new FinallyNode2()));
 
-    ProcessInstance<String> instance = new DefaultProcessInstance<>(definition);
+    ProcessInstance<String> instance = definition.newInstance();
     Context context = Contexts.newContext();
     Key<Integer> key = Contexts.newKey("k", int.class);
     context.put(key, 1);
