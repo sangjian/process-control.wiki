@@ -18,8 +18,6 @@
   * [分组节点](https://github.com/sangjian/process-control/wiki/分组节点)
   * [Try-Catch-Finally节点](https://github.com/sangjian/process-control/wiki/Try-Catch-Finally节点)
 * [分支执行器](https://github.com/sangjian/process-control/wiki/分支执行器)
-* [并行完成策略](https://github.com/sangjian/process-control/wiki/并行完成策略)
-* [聚合执行器](https://github.com/sangjian/process-control/wiki/聚合执行器)
 * [聚合器](https://github.com/sangjian/process-control/wiki/聚合器)
 * [结果流](https://github.com/sangjian/process-control/wiki/结果流)
 * [结果处理器](https://github.com/sangjian/process-control/wiki/结果处理器)
