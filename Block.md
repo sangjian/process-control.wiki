@@ -20,10 +20,13 @@ Block block = context.getBlock();
 使用示例：
 
 ```java
-public class TestBlockNode1 extends AbstractExecutableNode {
+public class TestBlockProcessor1 implements StatusProcessor {
 
+    private final Logger logger = LoggerFactory.getLogger(this.getClass());
+
+    @NotNull
     @Override
-    protected ProcessStatus doExecute(Context context) throws Exception {
+    public ProcessStatus process(@NotNull Context context) throws Exception {
         // 获取当前Block
         Block block = context.getBlock();
         Key<Integer> key = Contexts.newKey("k", int.class);
@@ -32,14 +35,17 @@ public class TestBlockNode1 extends AbstractExecutableNode {
         // 设置当前Block的变量k
         block.put(key, 100);
         logger.info("after put, k in Block: {}", block.get(key));
-        return ProcessStatus.PROCEED;
+        return ProcessStatus.proceed();
     }
 }
 
-public class TestBlockNode2 extends AbstractExecutableNode {
+public class TestBlockProcessor2 implements StatusProcessor {
 
+    private final Logger logger = LoggerFactory.getLogger(this.getClass());
+
+    @NotNull
     @Override
-    protected ProcessStatus doExecute(Context context) throws Exception {
+    public ProcessStatus process(@NotNull Context context) throws Exception {
         // 获取当前Block
         Block block = context.getBlock();
         Key<Integer> key = Contexts.newKey("k", int.class);
@@ -48,33 +54,36 @@ public class TestBlockNode2 extends AbstractExecutableNode {
         // 设置当前Block的变量k
         block.put(key, 200);
         logger.info("after put, k in Block: {}", block.get(key));
-        return ProcessStatus.PROCEED;
+        return ProcessStatus.proceed();
     }
 }
 
 
 @Test
-public void testContextBlockIsolate() throws Exception {
-    ProcessDefinition<Void> definition = new DefaultProcessDefinition<>();
-    definition.addProcessNode(new TestBlockNode1(), new TestBlockNode2());
+    public void testContextBlockIsolate() throws Exception {
+        ProcessDefinition<Void> definition = new DefaultProcessDefinition<>();
+        definition.addProcessNodes(new ProcessNode<>(new TestBlockProcessor1()), new ProcessNode<>(new TestBlockProcessor2()));
 
-    ProcessInstance<Void> instance = new DefaultProcessInstance<>(definition);
-    Context context = Contexts.newContext();
-    Key<Integer> key = Contexts.newKey("k", int.class);
-    // 设置Context中的变量k为50
-    context.put(key, 50);
-    instance.execute(context);
-    logger.info("after execute, k in Context: {}", context.get(key));
-}
+        ProcessInstance<Void> instance = definition.newInstance();
+        Context context = Contexts.newContext();
+        Key<Integer> key = Contexts.newKey("k", int.class);
+        context.put(key, 50);
+        // 创建新的block，实现block与congtext隔离
+        Context wrapper = Contexts.wrap(context, new BlockFacade(new InnerBlock(context.getBlock())));
+        instance.execute(wrapper);
+        // Processor操作block不影响context
+        assertEquals(50, (int)context.get(key));
+        logger.info("after execute, k in Context:{}", context.get(key));
+    }
 ```
 运行结果如下：
 
 ```
-19:55:09.718 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockNode1 - before put, k in Block: 0
-19:55:09.723 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockNode1 - after put, k in Block: 100
-19:55:09.724 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockNode2 - before put, k in Block: 100
-19:55:09.724 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockNode2 - after put, k in Block: 200
-19:55:09.818 [main] INFO cn.ideabuffer.process.core.test.BlockTest - after execute, k in Context:50
+13:52:22.753 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor1 - before put, k in Block: 50
+13:52:22.757 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor1 - after put, k in Block: 100
+13:52:22.757 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor2 - before put, k in Block: 100
+13:52:22.757 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor2 - after put, k in Block: 200
+13:52:22.764 [main] INFO cn.ideabuffer.process.core.test.BlockTest - after execute, k in Context:50
 ```
 
 ### 流程中断
@@ -93,103 +102,220 @@ public void testContextBlockIsolate() throws Exception {
 * doBreak()：执行break操作；
 * doContinue()：执行continue操作。
 
-下面是一个Continue中断的例子，这里每个节点的功能都一样，判断当前Block的变量k是否等于5，如果等于5，则continue：
+下面是一个Continue中断的例子：
 
 ```java
 
-public class TestWhileContinueNode1 extends AbstractExecutableNode {
-    @Override
-    public ProcessStatus doExecute(Context context) throws Exception {
-        Block block = context.getBlock();
-        Key<Integer> key = Contexts.newKey("k", int.class);
-        int k = block.get(key, 0);
-        block.put(key, ++k);
-        logger.info("k = " + k);
-        if (k == 5 && block.allowContinue()) {
-            block.put(key, 1);
-            block.doContinue();
-        }
-        Thread.sleep(1000);
-        return ProcessStatus.PROCEED;
-    }
-}
-
+/**
+ * <pre>{@code
+ *
+ * // k < 10 并且总执行次数 < 10
+ * while(k < 10 && counter.getAndIncrement() < 10) {
+ *      // node1
+ *      {
+ *          // node1执行次数
+ *          processor1Counter.incrementAndGet();
+ *          ++k;
+ *          if (k == 5) {
+ *              // continue次数
+ *              continueCounter.getAndIncrement();
+ *              continue;
+ *         }
+ *      }
+ *      // node2
+ *      {
+ *          // node2执行次数
+ *          processor2Counter.incrementAndGet();
+ *          if (k > processor2MaxK.get()) {
+ *              // node2执行最大的k
+ *              processor2MaxK.set(k);
+ *          }
+ *      }
+ * }
+ * }
+ * </pre>
+ *
+ */
 @Test
 public void testWhileContinue() throws Exception {
     ProcessDefinition<String> definition = new DefaultProcessDefinition<>();
-    TestWhileRule rule = new TestWhileRule();
+    Key<Integer> key = Contexts.newKey("k", int.class);
+    // 整体循环计数器
+    AtomicInteger counter = new AtomicInteger();
+    // continue操作次数
+    AtomicInteger continueCounter = new AtomicInteger();
+    // processor1中的执行计数
+    AtomicInteger processor1Counter = new AtomicInteger();
+    // processor2中的执行计数
+    AtomicInteger processor2Counter = new AtomicInteger();
+    // processor2中的k的最大值
+    AtomicInteger processor2MaxK = new AtomicInteger();
+
+    Rule rule = context -> {
+        LOGGER.info("in rule k={}, counter:{}", context.getBlock().get(key, 0), counter.get());
+        return context.getBlock().get(key, 0) < 10 && counter.getAndIncrement() < 10;
+    };
     definition.addWhile(Nodes.newWhile(rule)
-        .then(new TestWhileContinueNode1(), new TestWhileContinueNode2(),
-            new TestWhileContinueNode3()));
-    ProcessInstance<String> instance = new DefaultProcessInstance<>(definition);
+        .then(
+            ProcessNodeBuilder.<ProcessStatus>newBuilder()
+                .by(context -> {
+                    processor1Counter.incrementAndGet();
+                    Block block = context.getBlock();
+                    int k = block.get(key, 0);
+                    LOGGER.info("in node1 k={}", k);
+                    block.put(key, ++k);
+                    if (k == 5 && block.allowContinue()) {
+                        LOGGER.info("in node1 k == 5, continued");
+                        continueCounter.getAndIncrement();
+                        block.put(key, 0);
+                        block.doContinue();
+                    }
+                    return ProcessStatus.proceed();
+                }).build(),
+            ProcessNodeBuilder.<ProcessStatus>newBuilder()
+                .by(context -> {
+                    processor2Counter.incrementAndGet();
+                    Block block = context.getBlock();
+                    int k = block.get(key, 0);
+                    if (k > processor2MaxK.get()) {
+                        processor2MaxK.set(k);
+                    }
+                    LOGGER.info("in node2 k={}, processor2MaxK:{}", k, processor2MaxK);
+                    return ProcessStatus.proceed();
+                }).build()
+        )
+    );
+    ProcessInstance<String> instance = definition.newInstance();
+
     Context context = Contexts.newContext();
 
     instance.execute(context);
+
+    assertEquals(2, continueCounter.get());
+    // k为5的时候进行continue，所以processor2中的k不可能大于4
+    assertEquals(4, processor2MaxK.get());
+    // processor1节点每次都会执行
+    assertEquals(10, processor1Counter.get());
+    // 两次k为5，所以只有8次进到processor2
+    assertEquals(8, processor2Counter.get());
 }
 ```
 
 ```java
-10:13:12.827 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 1
-10:13:13.832 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 2
-10:13:14.836 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode3 - k = 3
-10:13:15.840 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 4
-10:13:16.844 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 5
-10:13:17.848 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 2
-10:13:18.853 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 3
-10:13:19.857 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode3 - k = 4
-10:13:20.860 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 5
-10:13:21.865 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 2
-10:13:22.868 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode2 - k = 3
-10:13:23.870 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode3 - k = 4
-10:13:24.874 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 5
-10:13:25.879 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileContinueNode1 - k = 2
-...
+23:14:51.695 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=0, counter:0
+23:14:51.705 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=0
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=1, processor2MaxK:1
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=1, counter:1
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=1
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=2, processor2MaxK:2
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=2, counter:2
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=2
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=3, processor2MaxK:3
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=3, counter:3
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=3
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=4, processor2MaxK:4
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=4, counter:4
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=4
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k == 5, continued
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=0, counter:5
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=0
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=1, processor2MaxK:4
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=1, counter:6
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=1
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=2, processor2MaxK:4
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=2, counter:7
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=2
+23:14:51.707 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=3, processor2MaxK:4
+23:14:51.708 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=3, counter:8
+23:14:51.708 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=3
+23:14:51.708 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node2 k=4, processor2MaxK:4
+23:14:51.708 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=4, counter:9
+23:14:51.708 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k=4
+23:14:51.708 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in node1 k == 5, continued
+23:14:51.708 [main] INFO cn.ideabuffer.process.core.test.ProcessInstanceTest - in rule k=0, counter:10
 ```
 
-从结果可以看出，在第二次执行到TestWhileContinueNode2节点时，这时k=5，进行continue操作，下个执行节点变成了TestWhileContinueNode1节点，然后继续执行。
+从结果可以看出，在第15行时，这时k=5，进行continue操作，下个执行节点变成了node1节点，然后继续执行。
 
-下面是一个Break中断的例子，这里每个节点的功能都一样，判断当前Block的变量k是否等于5，如果等于5，则break：
+下面是一个Break中断的例子，这里在执行第二个节点时进行break，也就是说节点3不会执行：
 
 ```java
-public class TestWhileBreakNode1 extends AbstractExecutableNode {
-    @Override
-    public ProcessStatus doExecute(Context context) throws Exception {
-        Block block = context.getBlock();
-        Key<Integer> key = Contexts.newKey("k", int.class);
-        int k = block.get(key, 0);
-        block.put(key, ++k);
-        logger.info("k = " + k);
-        if (k == 5 && block.allowBreak()) {
-            block.put(key, 1);
-            block.doBreak();
-        }
-        Thread.sleep(1000);
-        return ProcessStatus.PROCEED;
-    }
-}
-
+/**
+ * <pre>
+ *     {@code
+ *     while(k < 10) {
+ *          // node1
+ *          {
+ *              // node1执行标记
+ *              processor1Flag.set(true);
+ *              k++;
+ *          }
+ *          // node2
+ *          {
+ *              // node2执行标记
+ *              processor2Flag.set(true);
+ *              k++;
+ *              break;
+ *          }
+ *          // node3
+ *          {
+ *              // node3执行标记
+ *              processor3Flag.set(true);
+ *          }
+ *
+ *     }
+ *
+ *     }
+ * </pre>
+ * @throws Exception
+ */
 @Test
 public void testWhileBreak() throws Exception {
     ProcessDefinition<String> definition = new DefaultProcessDefinition<>();
-    TestWhileRule rule = new TestWhileRule();
-    definition.addWhile(Nodes.newWhile(rule)
-        .then(new TestWhileBreakNode1(), new TestWhileBreakNode2(),
-            new TestWhileBreakNode3()));
-    ProcessInstance<String> instance = new DefaultProcessInstance<>(definition);
+    Key<Integer> key = Contexts.newKey("k", int.class);
+    Rule rule = context -> context.get(key, 0) < 10;
+    AtomicBoolean processor1Flag = new AtomicBoolean();
+    AtomicBoolean processor2Flag = new AtomicBoolean();
+    AtomicBoolean processor3Flag = new AtomicBoolean();
+    AtomicBoolean breakFlag = new AtomicBoolean();
+
+    // 循环分支包含3个节点，前两个节点每次对k进行加1，第二个节点进行break
+    definition.addWhile(Nodes.newWhile(rule, key)
+        .then(ProcessNodeBuilder.<ProcessStatus>newBuilder().by(context -> {
+                processor1Flag.set(true);
+                context.put(key, context.get(key, 0) + 1);
+                return ProcessStatus.proceed();
+            }).readableKeys(key).writableKeys(key).build(),
+            ProcessNodeBuilder.<ProcessStatus>newBuilder().by(context -> {
+                processor2Flag.set(true);
+                context.put(key, context.get(key, 0) + 1);
+                if (context.getBlock().allowBreak()) {
+                    breakFlag.set(true);
+                    context.getBlock().doBreak();
+                }
+                return ProcessStatus.proceed();
+            }).readableKeys(key).writableKeys(key).build(),
+            ProcessNodeBuilder.<ProcessStatus>newBuilder().by(context -> {
+                processor3Flag.set(true);
+                return ProcessStatus.proceed();
+            }).build()));
+    ProcessInstance<String> instance = definition.newInstance();
     Context context = Contexts.newContext();
 
     instance.execute(context);
+
+    // 执行processor1标志
+    assertTrue(processor1Flag.get());
+    // 执行processor2标志
+    assertTrue(processor2Flag.get());
+    // 执行break标志
+    assertTrue(breakFlag.get());
+    // 执行processor3标志
+    assertFalse(processor3Flag.get());
+    // 对k的累加结果
+    assertEquals(2, (int)context.get(key));
+
 }
 ```
-
-```
-11:21:05.258 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode1 - k = 1
-11:21:06.265 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode2 - k = 2
-11:21:07.268 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode3 - k = 3
-11:21:08.273 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode1 - k = 4
-11:21:09.277 [main] INFO cn.ideabuffer.process.core.test.nodes.whiles.TestWhileBreakNode2 - k = 5
-```
-
-从结果可以看出，在第二次执行到TestWhileBreakNode2节点时，这时k=5，进行break操作，跳出循环。
 
 注意：不要在异步节点中使用流程中断。
