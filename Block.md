@@ -2,90 +2,9 @@
 
 Block表示一个节点在执行时所在的范围，条件节点和分组节点在执行时，会创建一个 `Block`，在业务逻辑中可以通过 `context.getBlock()` 来获取当前的 `Block`。主要功能：
 
-1. 上下文隔离：用于对不同的范围进行上下文隔离，比如一组节点中的变量无需注册到流程上下文中，可以用Block来进行隔离，这样分组内部所使用的变量不会注册到流程上下文中，但在分组内部可以通过Block来共享。
-2. 流程中断：提供了类似代码中的 `break` 和 `continue` 操作，如果当前的范围在条件节点中（可能当前范围不是条件节点，但上层是条件节点的范围），那么可以通过 `break` 或 `continue` 操作来控制流程的执行。
+流程中断：提供了类似代码中的 `break` 和 `continue` 操作，如果当前的范围在条件节点中（可能当前范围不是条件节点，但上层是条件节点的范围），那么可以通过 `break` 或 `continue` 操作来控制流程的执行。
 
 ## 使用说明
-
-### 上下文隔离
-
-Block可以和Context类似，都可以存放流程变量，当流程执行到指定区块，例如 if或while节点时，这时可以通过Block使在区块内部共享的变量与全局的Context中的变量进行隔离，在Block中新增或者删除变量，不会影响Context中的流程变量。
-
-Block可以通过Context来获取：
-
-```java
-Block block = context.getBlock();
-```
-
-使用示例：
-
-```java
-public class TestBlockProcessor1 implements StatusProcessor {
-
-    private final Logger logger = LoggerFactory.getLogger(this.getClass());
-
-    @NotNull
-    @Override
-    public ProcessStatus process(@NotNull Context context) throws Exception {
-        // 获取当前Block
-        Block block = context.getBlock();
-        Key<Integer> key = Contexts.newKey("k", int.class);
-        int k = block.get(key, 0);
-        logger.info("before put, k in Block: {}", k);
-        // 设置当前Block的变量k
-        block.put(key, 100);
-        logger.info("after put, k in Block: {}", block.get(key));
-        return ProcessStatus.proceed();
-    }
-}
-
-public class TestBlockProcessor2 implements StatusProcessor {
-
-    private final Logger logger = LoggerFactory.getLogger(this.getClass());
-
-    @NotNull
-    @Override
-    public ProcessStatus process(@NotNull Context context) throws Exception {
-        // 获取当前Block
-        Block block = context.getBlock();
-        Key<Integer> key = Contexts.newKey("k", int.class);
-        int k = block.get(key, 0);
-        logger.info("before put, k in Block: {}", k);
-        // 设置当前Block的变量k
-        block.put(key, 200);
-        logger.info("after put, k in Block: {}", block.get(key));
-        return ProcessStatus.proceed();
-    }
-}
-
-
-@Test
-    public void testContextBlockIsolate() throws Exception {
-        ProcessDefinition<Void> definition = new DefaultProcessDefinition<>();
-        definition.addProcessNodes(new ProcessNode<>(new TestBlockProcessor1()), new ProcessNode<>(new TestBlockProcessor2()));
-
-        ProcessInstance<Void> instance = definition.newInstance();
-        Context context = Contexts.newContext();
-        Key<Integer> key = Contexts.newKey("k", int.class);
-        context.put(key, 50);
-        // 创建新的block，实现block与congtext隔离
-        Context wrapper = Contexts.wrap(context, new BlockFacade(new InnerBlock(context.getBlock())));
-        instance.execute(wrapper);
-        // Processor操作block不影响context
-        assertEquals(50, (int)context.get(key));
-        logger.info("after execute, k in Context:{}", context.get(key));
-    }
-```
-运行结果如下：
-
-```
-13:52:22.753 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor1 - before put, k in Block: 50
-13:52:22.757 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor1 - after put, k in Block: 100
-13:52:22.757 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor2 - before put, k in Block: 100
-13:52:22.757 [main] INFO cn.ideabuffer.process.core.test.nodes.TestBlockProcessor2 - after put, k in Block: 200
-13:52:22.764 [main] INFO cn.ideabuffer.process.core.test.BlockTest - after execute, k in Context:50
-```
-
 ### 流程中断
 
 流程中断类似于Java中的break和continue，用于在循环流程中跳出或继续，这与Java中的for循环或while循环的原理一致，同样的，也可以支持嵌套中断，例如在While节点中包含If节点，可以在If节点中进行中断。
